@@ -7,6 +7,7 @@ import {
   ipxFSStorage,
   type IPXStorage,
 } from "../src/index.ts";
+import { isSVGInput } from "../src/svg.ts";
 
 function inlineStorage(svg: string): IPXStorage {
   return {
@@ -218,4 +219,79 @@ it("svg.unsafeSkipSanitize opts out of sanitization", async () => {
       svg: { optimize: false, unsafeSkipSanitize: true },
     }),
   ).toBe(svg);
+});
+
+describe("dimensionless svg support (#287)", () => {
+  const symbolSvg =
+    '<svg xmlns="http://www.w3.org/2000/svg">' +
+    '<symbol id="icon-glasses" viewBox="0 0 111.58 77.24" fill="none">' +
+    '<path fill="#222328" d="M10 10h20v20H10z"/>' +
+    "</symbol>" +
+    '<use href="#icon-glasses"/>' +
+    "</svg>";
+
+  it("recognizes valid SVG prologs and dimensionless root tags", () => {
+    expect(isSVGInput(Buffer.from(symbolSvg))).toBe(true);
+    expect(
+      isSVGInput(Buffer.from("<svg><rect width='10' height='10'/></svg>")),
+    ).toBe(true);
+    expect(isSVGInput(Buffer.from("<svg/>"))).toBe(true);
+    expect(
+      isSVGInput(
+        Buffer.from(
+          '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\n<!-- comment with <svg> --><!DOCTYPE svg [<!ELEMENT svg ANY>]>\n<svg><rect/></svg>',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      isSVGInput(
+        Buffer.from(
+          '<html><body><svg width="10" height="10"></svg></body></html>',
+        ),
+      ),
+    ).toBe(false);
+    expect(isSVGInput(Buffer.from("not an svg"))).toBe(false);
+  });
+
+  it("processes and sanitizes dimensionless symbol/use SVGs", async () => {
+    const output = await processSVG(symbolSvg);
+    expect(output).toContain("<symbol");
+    expect(output).toContain("<use");
+
+    const xssDimensionless =
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><symbol id="s" viewBox="0 0 10 10"><rect onclick="alert(2)" width="10" height="10"/></symbol><use href="#s"/></svg>';
+    const sanitized = await processSVG(xssDimensionless);
+    expect(sanitized).not.toContain("<script");
+    expect(sanitized).not.toContain("onclick");
+    expect(sanitized).toContain("<use");
+  });
+
+  it("processes bare <svg> and XML-prolog dimensionless SVGs", async () => {
+    const bare = await processSVG('<svg><rect width="10" height="10"/></svg>');
+    expect(bare).toContain("<svg");
+    const withProlog = await processSVG(
+      '\uFEFF<?xml version="1.0"?><!-- comment --><svg><rect width="10" height="10"/></svg>',
+    );
+    expect(withProlog).toContain("<svg");
+  });
+
+  it("rejects non-SVG documents and unparsable dimensionless SVGs", async () => {
+    const htmlIpx = createIPX({
+      storage: inlineStorage("<html><body><svg></svg></body></html>"),
+    });
+    await expect(htmlIpx("fake.svg").process()).rejects.toMatchObject({
+      statusCode: 400,
+      statusText: "IPX_INVALID_IMAGE",
+    });
+
+    const brokenIpx = createIPX({
+      storage: inlineStorage(
+        '<svg><a href="https://example.com/?a=1&b=2"/></svg>',
+      ),
+    });
+    await expect(brokenIpx("broken.svg").process()).rejects.toMatchObject({
+      statusCode: 400,
+      statusText: "IPX_INVALID_SVG",
+    });
+  });
 });

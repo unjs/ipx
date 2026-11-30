@@ -2,7 +2,7 @@ import { hasProtocol, joinURL, withLeadingSlash } from "ufo";
 import { HTTPError } from "h3";
 import { imageMeta as getImageMeta, type ImageMeta } from "image-meta";
 import { applyHandler, asModifierError, getHandler } from "./handlers/index.ts";
-import { sanitizeSVGPlugin } from "./svg.ts";
+import { isSVGInput, sanitizeSVGPlugin } from "./svg.ts";
 import { cachedPromise, getEnv, normalizeMaxAge } from "./utils.ts";
 
 import type { HandlerName } from "./handlers/index.ts";
@@ -714,11 +714,18 @@ export function createIPX(userOptions: IPXOptions): IPX {
       try {
         imageMeta = getImageMeta(sourceData) as ImageMeta;
       } catch {
-        throw new HTTPError({
-          statusCode: 400,
-          statusText: `IPX_INVALID_IMAGE`,
-          message: `Cannot parse image metadata: ${id}`,
-        });
+        // `image-meta` requires `width`/`height` or `viewBox` on the root
+        // `<svg>`, whereas valid SVGs (e.g. `<symbol viewBox="...">` + `<use>`)
+        // may omit root dimensions. Recognize a root `<svg>` element so the
+        // format allowlist, SVGO sanitizer, or sharp metadata probe handle it.
+        if (!isSVGInput(sourceData)) {
+          throw new HTTPError({
+            statusCode: 400,
+            statusText: `IPX_INVALID_IMAGE`,
+            message: `Cannot parse image metadata: ${id}`,
+          });
+        }
+        imageMeta = { type: "svg", width: 0, height: 0 };
       }
 
       // Checked before the bytes reach sharp or SVGO, so a disallowed format
@@ -824,7 +831,7 @@ export function createIPX(userOptions: IPXOptions): IPX {
       // any page is decoded. Counting every page (rather than just the
       // requested `pages`/`page` window) over-estimates, which is the safe
       // direction.
-      if (multiPage) {
+      if (multiPage || !imageMeta.width || !imageMeta.height) {
         // In a single-page read `pages` is the true frame count and `height`
         // the page height. The operator's `sharpOptions` (e.g. `density`) still
         // apply, so the page height matches what the real decode will use.
@@ -838,6 +845,12 @@ export function createIPX(userOptions: IPXOptions): IPX {
         let total = 0;
         try {
           const srcMeta = await probe.metadata();
+          if (!imageMeta.width && srcMeta.width) {
+            imageMeta.width = srcMeta.width;
+          }
+          if (!imageMeta.height && srcMeta.height) {
+            imageMeta.height = srcMeta.height;
+          }
           total = (srcMeta.height || 0) * (srcMeta.pages || 1);
         } catch {
           // A source libvips can't parse is a bad image, not a bad modifier.
@@ -847,7 +860,7 @@ export function createIPX(userOptions: IPXOptions): IPX {
             message: `Cannot parse image metadata: ${id}`,
           });
         }
-        if (total >= maxImageHeight) {
+        if (multiPage && total >= maxImageHeight) {
           throw new HTTPError({
             statusCode: 400,
             statusText: `IPX_INVALID_IMAGE`,

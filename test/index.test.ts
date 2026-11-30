@@ -1036,6 +1036,40 @@ describe("ipx", () => {
       expect(data.toString()).not.toContain("onclick");
       expect(data.toString()).not.toContain("javascript:");
     });
+
+    it("passes through and rasterizes SVGs without root dimensions (#287)", async () => {
+      const symbolSvg = Buffer.from(
+        '<svg xmlns="http://www.w3.org/2000/svg">' +
+          '<symbol id="icon-box" viewBox="0 0 24 24"><rect width="24" height="24"/></symbol>' +
+          '<use href="#icon-box"/>' +
+          "</svg>",
+      );
+      const storage: IPXStorage = {
+        name: "inline-svg",
+        getMeta: () => ({}),
+        getData: () => symbolSvg,
+      };
+      const svgIpx = createIPX({ storage });
+      const passthrough = await svgIpx("symbol.svg").process();
+      expect(passthrough.format).toBe("svg+xml");
+      expect(passthrough.data.toString()).toContain("<symbol");
+
+      const rasterized = await svgIpx("symbol.svg", {
+        f: "webp",
+        w: "64",
+      }).process();
+      expect(rasterized.format).toBe("webp");
+      expect(rasterized.data).toBeInstanceOf(Buffer);
+
+      const restricted = createIPX({
+        storage,
+        allowedInputFormats: ["jpeg"],
+      });
+      await expect(restricted("symbol.svg").process()).rejects.toMatchObject({
+        statusCode: 403,
+        statusText: "IPX_FORBIDDEN_INPUT_FORMAT",
+      });
+    });
   });
 
   // An all-pages ("animated") decode stacks every page into one canvas of
