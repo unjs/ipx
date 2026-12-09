@@ -337,9 +337,9 @@ export function ipxHttpStorage(_options: HTTPStorageOptions = {}): IPXStorage {
   async function validateId(id: string) {
     let url: URL;
     try {
-      // Ids are usually already decoded by the URL parser but the storage API
-      // can also be used directly with still encoded ids.
-      url = new URL(decode(id));
+      // Preserve escapes inside source URLs. Direct storage callers may still
+      // pass an encoded URL, so try decoding if the id cannot be parsed as-is.
+      url = new URL(URL.canParse(id) ? id : decode(id));
     } catch {
       throw new HTTPError({
         statusCode: 400,
