@@ -1,6 +1,7 @@
 import dns from "node:dns";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { parseIPXURL } from "../../src/server.ts";
 import { ipxHttpStorage } from "../../src/storage/http.ts";
 
 describe("http", () => {
@@ -130,6 +131,34 @@ describe("http", () => {
       expect(fetch).toHaveBeenCalledWith(
         "https://example.com/100%.jpg",
         expect.anything(),
+      );
+    });
+
+    it.each([
+      ["100%2525.jpg", "100%25.jpg"],
+      ["folder%252Fimage.jpg", "folder%2Fimage.jpg"],
+      ["image.jpg%3Flabel%3Da%2526b", "image.jpg?label=a%26b"],
+    ])("preserves source URL encoding from %s", async (path, expected) => {
+      const fetch = vi
+        .fn()
+        .mockImplementation(() => new Response(new Uint8Array([1, 2, 3])));
+      vi.stubGlobal("fetch", fetch);
+
+      const { id } = parseIPXURL(
+        `http://localhost/_/https://example.com/${path}`,
+      );
+      await storage.getMeta(id);
+      await storage.getData(id);
+
+      expect(fetch).toHaveBeenNthCalledWith(
+        1,
+        `https://example.com/${expected}`,
+        expect.objectContaining({ method: "HEAD" }),
+      );
+      expect(fetch).toHaveBeenNthCalledWith(
+        2,
+        `https://example.com/${expected}`,
+        expect.objectContaining({ method: "GET" }),
       );
     });
 
