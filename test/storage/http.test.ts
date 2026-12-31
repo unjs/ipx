@@ -178,6 +178,82 @@ describe("http", () => {
     });
   });
 
+  describe("allowlist ports", () => {
+    it.each([
+      ["http://example.com:3000", "http://example.com:3000/image.png", true],
+      ["http://example.com:3000", "http://example.com:9200/image.png", false],
+      ["example.com:3000", "https://example.com:3000/image.png", true],
+      ["example.com:3000", "https://example.com/image.png", false],
+      ["example.com:443", "https://example.com/image.png", true],
+      ["https://example.com:443/images", "https://example.com/image.png", true],
+      ["https://example.com:443", "http://example.com/image.png", false],
+      ["http://example.com:80", "http://example.com/image.png", true],
+      ["http://example.com:80", "https://example.com/image.png", false],
+      ["[::1]:3000", "http://[::1]:3000/image.png", true],
+      ["[::1]:3000", "http://[::1]:9200/image.png", false],
+      ["[::1]", "http://[::1]:9200/image.png", true],
+      ["example.com", "http://example.com:9200/image.png", true],
+    ])("domain %s, request %s, allowed: %s", async (domain, url, allowed) => {
+      const fetch = vi
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve(new Response(new Uint8Array([1, 2, 3]))),
+        );
+      vi.stubGlobal("fetch", fetch);
+      const result = ipxHttpStorage({ domains: [domain] }).getData(url);
+      if (allowed) {
+        await expect(result).resolves.toBeInstanceOf(ArrayBuffer);
+        expect(fetch).toHaveBeenCalledTimes(1);
+      } else {
+        await expect(result).rejects.toMatchObject({
+          statusCode: 403,
+          statusText: "IPX_FORBIDDEN_HOST",
+        });
+        expect(fetch).not.toHaveBeenCalled();
+      }
+    });
+
+    it("rejects a redirect to another port", async () => {
+      const fetch = vi.fn().mockResolvedValue(
+        new Response(null, {
+          status: 302,
+          headers: { location: "http://example.com:9200/image.png" },
+        }),
+      );
+      vi.stubGlobal("fetch", fetch);
+      await expect(
+        ipxHttpStorage({ domains: "example.com:3000" }).getData(
+          "http://example.com:3000/image.png",
+        ),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        statusText: "IPX_FORBIDDEN_HOST",
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it("allows either of several entries for the same host", async () => {
+      const fetch = vi
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve(new Response(new Uint8Array([1, 2, 3]))),
+        );
+      vi.stubGlobal("fetch", fetch);
+      const storage = ipxHttpStorage({
+        domains: ["example.com:3000", "example.com:4000"],
+      });
+      await expect(
+        storage.getData("http://example.com:3000/image.png"),
+      ).resolves.toBeInstanceOf(ArrayBuffer);
+      await expect(
+        storage.getData("http://example.com:4000/image.png"),
+      ).resolves.toBeInstanceOf(ArrayBuffer);
+      await expect(
+        storage.getData("http://example.com:5000/image.png"),
+      ).rejects.toMatchObject({ statusCode: 403 });
+    });
+  });
+
   describe("redirects", () => {
     const storage = ipxHttpStorage({
       domains: ["example.com", "cdn.example.com"],

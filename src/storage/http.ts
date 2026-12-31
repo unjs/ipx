@@ -31,6 +31,9 @@ export type HTTPStorageOptions = {
   /**
    * Whitelist of domains from which resource fetching is allowed. Can be a single string or an array of strings.
    *
+   * An entry with a port (for example `example.com:8080`) allows only that port.
+   * An entry without a port allows any port on the host.
+   *
    * Only `http:` and `https:` URLs are allowed. Redirects are followed only within this
    * allowlist (up to 3 hops): a redirect to a host that is not listed is rejected with
    * `403 IPX_FORBIDDEN_HOST`, so an allowlisted host cannot bounce IPX to an internal
@@ -323,16 +326,32 @@ export function ipxHttpStorage(_options: HTTPStorageOptions = {}): IPXStorage {
     _domains = _domains.split(",").map((s) => s.trim());
   }
 
-  const domains = new Set(
-    _domains
-      .map((d) => {
-        if (!HTTP_RE.test(d)) {
-          d = "http://" + d;
-        }
-        return new URL(d).hostname;
-      })
-      .filter(Boolean),
-  );
+  // A null value means every port is allowed for that hostname.
+  const domains = new Map<string, string[] | null>();
+  for (const entry of _domains) {
+    const value = HTTP_RE.test(entry) ? entry : "http://" + entry;
+    const parsed = new URL(value);
+    if (!parsed.hostname) {
+      continue;
+    }
+    // URL drops the default port of its own scheme. Parsing with the other
+    // scheme preserves an explicitly configured port 80 or 443.
+    const otherScheme = parsed.protocol === "https:" ? "http:" : "https:";
+    const alternate = new URL(
+      otherScheme + value.slice(parsed.protocol.length),
+    );
+    const port = parsed.port || alternate.port;
+    if (port) {
+      const ports = domains.get(parsed.hostname);
+      if (ports === undefined) {
+        domains.set(parsed.hostname, [port]);
+      } else if (ports !== null) {
+        ports.push(port);
+      }
+    } else {
+      domains.set(parsed.hostname, null);
+    }
+  }
 
   async function validateId(id: string) {
     let url: URL;
@@ -366,7 +385,12 @@ export function ipxHttpStorage(_options: HTTPStorageOptions = {}): IPXStorage {
         message: `Forbidden protocol: ${url.protocol}`,
       });
     }
-    if (!allowAllDomains && !domains.has(url.hostname)) {
+    const ports = domains.get(url.hostname);
+    const port = url.port || (url.protocol === "https:" ? "443" : "80");
+    if (
+      !allowAllDomains &&
+      (ports === undefined || (ports !== null && !ports.includes(port)))
+    ) {
       throw new HTTPError({
         statusCode: 403,
         statusText: `IPX_FORBIDDEN_HOST`,
