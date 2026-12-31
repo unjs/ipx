@@ -108,6 +108,67 @@ describe("http", () => {
       });
     });
 
+    it("a bare hostname entry does not allow non-default ports", async () => {
+      await expect(
+        storage.getData("https://example.com:8443/image.png"),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        statusText: "IPX_FORBIDDEN_HOST",
+      });
+      await expect(
+        storage.getData("http://example.com:8080/image.png"),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        statusText: "IPX_FORBIDDEN_HOST",
+      });
+    });
+
+    it("an entry with a port only allows that port", async () => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
+      vi.stubGlobal("fetch", fetch);
+      const portStorage = ipxHttpStorage({
+        domains: ["http://localhost:3000"],
+      });
+
+      await expect(
+        portStorage.getData("http://localhost:3000/image.png"),
+      ).resolves.toBeInstanceOf(ArrayBuffer);
+      // another port on the same host stays forbidden
+      await expect(
+        portStorage.getData("http://localhost:9200/admin"),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        statusText: "IPX_FORBIDDEN_HOST",
+      });
+      // and so does the default port
+      await expect(
+        portStorage.getData("http://localhost/image.png"),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        statusText: "IPX_FORBIDDEN_HOST",
+      });
+    });
+
+    it("a host:port entry without a scheme only allows that port", async () => {
+      const fetch = vi
+        .fn()
+        .mockResolvedValue(new Response(new Uint8Array([1, 2, 3])));
+      vi.stubGlobal("fetch", fetch);
+      const portStorage = ipxHttpStorage({ domains: ["example.com:8080"] });
+
+      await expect(
+        portStorage.getData("http://example.com:8080/image.png"),
+      ).resolves.toBeInstanceOf(ArrayBuffer);
+      await expect(
+        portStorage.getData("https://example.com/image.png"),
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        statusText: "IPX_FORBIDDEN_HOST",
+      });
+    });
+
     it("malformed percent-encoding is not a URIError (forbidden host)", async () => {
       await expect(
         storage.getData("https://not-example.com/100%.jpg"),

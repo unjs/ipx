@@ -31,6 +31,10 @@ export type HTTPStorageOptions = {
   /**
    * Whitelist of domains from which resource fetching is allowed. Can be a single string or an array of strings.
    *
+   * An entry may include a port (`example.com:8080`); it then only allows that
+   * port. An entry without a port only allows the default ports (80/443), so
+   * listing a host does not expose every port on it.
+   *
    * Only `http:` and `https:` URLs are allowed. Redirects are followed only within this
    * allowlist (up to 3 hops): a redirect to a host that is not listed is rejected with
    * `403 IPX_FORBIDDEN_HOST`, so an allowlisted host cannot bounce IPX to an internal
@@ -323,13 +327,18 @@ export function ipxHttpStorage(_options: HTTPStorageOptions = {}): IPXStorage {
     _domains = _domains.split(",").map((s) => s.trim());
   }
 
+  // An entry with an explicit port (`example.com:8080`, `http://localhost:3000`)
+  // only allows that port. An entry without one only allows the default ports
+  // (80 for http, 443 for https): listing a host must not make every port on it
+  // fetchable, or a public `/_ipx/` route becomes a port scanner for that host.
   const domains = new Set(
     _domains
       .map((d) => {
         if (!HTTP_RE.test(d)) {
           d = "http://" + d;
         }
-        return new URL(d).hostname;
+        const { hostname, port } = new URL(d);
+        return port ? `${hostname}:${port}` : hostname;
       })
       .filter(Boolean),
   );
@@ -366,7 +375,11 @@ export function ipxHttpStorage(_options: HTTPStorageOptions = {}): IPXStorage {
         message: `Forbidden protocol: ${url.protocol}`,
       });
     }
-    if (!allowAllDomains && !domains.has(url.hostname)) {
+    // `url.port` is empty for the scheme's default port, so a bare hostname
+    // entry matches default ports only and a `hostname:port` entry matches
+    // exactly that port.
+    const hostKey = url.port ? `${url.hostname}:${url.port}` : url.hostname;
+    if (!allowAllDomains && !domains.has(hostKey)) {
       throw new HTTPError({
         statusCode: 403,
         statusText: `IPX_FORBIDDEN_HOST`,

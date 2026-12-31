@@ -533,7 +533,7 @@ Enabled by default with the CLI only.
 
 | Option            | Environment variable         | Default | Description                                                                                   |
 | ----------------- | ---------------------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `domains`         | `IPX_HTTP_DOMAINS`           | `[]`    | Allowlist of hostnames images can be fetched from.                                            |
+| `domains`         | `IPX_HTTP_DOMAINS`           | `[]`    | Allowlist of hostnames images can be fetched from. An entry may include a port (`example.com:8080`) and then only allows that port; without a port only the default ports (80/443) are allowed.                                            |
 | `maxAge`          | `IPX_HTTP_MAX_AGE`           | `300`   | `cache-control` max-age, in seconds, when upstream sends none.                                |
 | `fetchOptions`    | `IPX_HTTP_FETCH_OPTIONS`     | `{}`    | Passed to `fetch()`.                                                                          |
 | `allowAllDomains` | `IPX_HTTP_ALLOW_ALL_DOMAINS` | `false` | Disables the allowlist. Unsafe on a public server.                                            |
